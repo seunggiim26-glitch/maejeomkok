@@ -1,8 +1,8 @@
 {
   "name": "maejeomkok",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "private": true,
-  "scripts": { "start": "node server.js" },
-  "engines": { "node": ">=20" },
-  "dependencies": { "pg": "^8.13.0" }
+  "type": "module",
+  "scripts": { "dev": "wrangler dev", "deploy": "wrangler deploy" },
+  "devDependencies": { "wrangler": "^4.0.0" }
 }

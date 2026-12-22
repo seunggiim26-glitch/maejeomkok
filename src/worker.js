@@ -1,46 +1,30 @@
-'use strict';
-// 매점콕 서버. 환경 변수: DATABASE_URL(Postgres), OWNER_CODE(매점 관리자 가입 코드), JOIN_CODE(처음 쓸 학생 가입 코드, 없으면 자동으로 만듦)
-const http = require('http'), fs = require('fs'), path = require('path'), crypto = require('crypto');
-const { DATABASE_URL, JOIN_CODE, OWNER_CODE, PORT = 3000 } = process.env;
-if (!OWNER_CODE || JOIN_CODE === OWNER_CODE) { console.error('OWNER_CODE를 JOIN_CODE와 다르게 설정해야 합니다.'); process.exit(1); }
-// Render에서 DB 없이 켜면 시험 모드: 서버가 쉬거나 재시작할 때 기록이 사라진다. 화면에 안내를 띄운다.
-const TRIAL = !DATABASE_URL && !!process.env.RENDER;
-if (TRIAL) console.warn('시험 모드: DATABASE_URL이 없어 재시작하면 기록이 사라집니다.');
+// 매점콕 서버 (Cloudflare Workers + Durable Object). 모든 요청을 Store 하나가 차례로 처리하고 내장 SQLite에 저장한다.
+// 처음 가입한 사람이 매점 관리자가 된다. 선택 사항: 비밀 값 OWNER_CODE를 넣으면 그 코드로 관리자를 더 만들 수 있다.
+import crypto from 'node:crypto';
+import { DurableObject } from 'cloudflare:workers';
 
-/* ---------- 저장소: 메모리에 두고 바뀔 때마다 DB에 기록 ---------- */
+/* ---------- 저장소: 메모리에 두고 바뀔 때마다 SQLite에 기록 ---------- */
 const COL = ['users', 'sessions', 'products', 'photos', 'orders', 'errands', 'debts', 'posts', 'chats', 'reqs', 'wishes', 'settings'];
 const db = Object.fromEntries(COL.map(c => [c, new Map()]));
-const FILE = path.join(__dirname, 'data.json');
-let pool = null, rev = Date.now(), dirty = new Map(), chain = Promise.resolve();
-async function load() {
-  if (DATABASE_URL) {
-    const { Pool } = require('pg');
-    pool = new Pool({ connectionString: DATABASE_URL, max: 3 });
-    pool.on('error', e => console.error('DB 연결 오류', e.message));
-    await pool.query('create table if not exists kv(c text, id text, d jsonb not null, primary key(c,id))');
-    for (const r of (await pool.query('select c,id,d from kv')).rows) db[r.c]?.set(r.id, r.d);
-  } else if (fs.existsSync(FILE)) for (const [c, id, d] of JSON.parse(fs.readFileSync(FILE, 'utf8'))) db[c]?.set(id, d);
+let disk = null, abort = null, OWNER_CODE = '', rev = 1, dirty = new Map();
+function load(ctx, env) {
+  disk = ctx.storage; abort = m => ctx.abort(m); OWNER_CODE = env.OWNER_CODE || ''; rev = Date.now(); dirty = new Map(); hits.clear(); pending.clear();
+  for (const c of COL) db[c].clear();
+  disk.sql.exec('create table if not exists kv(c text, id text, d text not null, primary key(c,id)) without rowid');
+  for (const x of disk.sql.exec("select c,id,d from kv where c<>'photos'")) db[x.c]?.set(x.id, JSON.parse(x.d));
   if (!db.settings.has('store')) put('settings', { id: 'store', open: true, notice: '', bank: '', acc: '', holder: '', credit: false, limit: 5000, slots: ['1교시 쉬는 시간', '2교시 쉬는 시간', '3교시 쉬는 시간', '점심시간', '5교시 쉬는 시간', '방과 후'] });
-  if (!db.settings.has('join')) put('settings', { id: 'join', code: JOIN_CODE || newCode() });
-  await flush();
+  if (!db.settings.has('join')) put('settings', { id: 'join', code: newCode() });
+  flush();
 }
 const put = (c, o) => { db[c].set(o.id, o); dirty.set(c + '\n' + o.id, [c, o.id]); rev++; return o; };
 const del = (c, id) => { db[c].delete(id); dirty.set(c + '\n' + id, [c, id]); rev++; };
-// 한 요청에서 바뀐 내용은 한 트랜잭션으로 저장. 저장에 실패하면 메모리와 DB가 어긋나지 않게 재시작한다.
+// 한 요청에서 바뀐 내용은 한 트랜잭션으로 저장. 실패하면 메모리와 어긋나지 않게 다시 시작한다. 사진은 메모리에 남기지 않는다.
 function flush() {
-  if (!dirty.size) return chain;
-  const rows = [...dirty.values()].map(([c, id]) => [c, id, db[c].has(id) ? JSON.stringify(db[c].get(id)) : null]); dirty = new Map();
-  chain = chain.then(async () => {
-    if (!pool) { const t = FILE + '.tmp'; fs.writeFileSync(t, JSON.stringify(COL.flatMap(c => [...db[c]].map(([i, d]) => [c, i, d])))); fs.renameSync(t, FILE); return; }
-    for (let n = 0; ; n++) {
-      let k; try {
-        k = await pool.connect(); await k.query('begin');
-        for (const [c, id, d] of rows) d === null ? await k.query('delete from kv where c=$1 and id=$2', [c, id]) : await k.query('insert into kv values($1,$2,$3) on conflict(c,id) do update set d=excluded.d', [c, id, d]);
-        await k.query('commit'); k.release(); return;
-      } catch (e) { k?.release(e); console.error('저장 실패', e.message); if (n >= 2) process.exit(1); await new Promise(r => setTimeout(r, 500)); }
-    }
-  });
-  return chain;
+  if (!dirty.size) return;
+  try {
+    disk.transactionSync(() => { for (const [c, id] of dirty.values()) db[c].has(id) ? disk.sql.exec('insert into kv values(?,?,?) on conflict(c,id) do update set d=excluded.d', c, id, JSON.stringify(db[c].get(id))) : disk.sql.exec('delete from kv where c=? and id=?', c, id); });
+  } catch (e) { console.error('저장 실패', e.message); abort('저장 실패'); throw e; }
+  dirty = new Map(); db.photos.clear();
 }
 
 /* ---------- 도구 ---------- */
@@ -75,7 +59,7 @@ function view(u) {
   const O = o => ({ id: o.id, items: o.items, total: o.total, slot: o.slot, method: o.method, st: o.st, at: o.at, msg: o.msg });
   const D = d => ({ id: d.id, amt: d.amt, due: d.due, note: d.note, st: d.st, at: d.at, by: d.by, from: who(d.from), to: d.to === 'store' ? { id: 'store', name: '매점' } : who(d.to), acc: d.from === u.id && ['on', 'sent'].includes(d.st) ? account(d.to === 'store' ? S : db.users.get(d.to)) : null });
   const Po = p => ({ id: p.id, alias: p.alias, cat: p.cat, t: p.t, at: p.at, mine: p.u === u.id, likes: p.likes.length, liked: p.likes.includes(u.id), cm: p.cm.map(c => ({ t: c.t, at: c.at, mine: c.u === u.id, op: c.u === p.u })) });
-  const v = { rev, trial: TRIAL, me: { id: u.id, name: u.name, no: u.no, role: u.role, acc: account(u), credit: creditUsed(u.id) }, store: { ...S },
+  const v = { rev, me: { id: u.id, name: u.name, no: u.no, role: u.role, acc: account(u), credit: creditUsed(u.id) }, store: { ...S },
     products: list('products').sort((a, b) => b.at - a.at), wishes: list('wishes').map(w => ({ id: w.id, t: w.t, n: w.v.length, on: w.v.includes(u.id), mine: w.u === u.id })).sort((a, b) => b.n - a.n) };
   if (own) {
     v.join = db.settings.get('join').code;
@@ -156,7 +140,7 @@ const owner = {
     put('products', Object.assign(p, { n, c, p: pr, q, nw: !!b.nw }));
   },
   stock(u, b) { const p = get('products', b.id); p.q = Math.max(0, p.q + int(b.d, -9999, 9999, '숫자를 확인해 주세요')); put('products', p); },
-  productDel(u, b) { get('products', b.id); del('products', b.id); if (db.photos.has(b.id)) del('photos', b.id); },
+  productDel(u, b) { get('products', b.id); del('products', b.id); del('photos', b.id); },
   orderOk(u, b) { const o = get('orders', b.id); need(['pay', 'sent', 'credit'].includes(o.st), '이미 처리됐어요'); if (o.st === 'credit') put('debts', { id: uid(), from: o.u, to: 'store', amt: o.total, due: inDays(7), note: o.items.map(i => `${i.n} ${i.q}개`).join(', '), by: o.u, st: 'on', at: Date.now() }); o.st = 'ready'; put('orders', o); },
   orderDone(u, b) { const o = get('orders', b.id); need(o.st === 'ready', '아직 건넬 수 없는 주문이에요'); o.st = 'done'; put('orders', o); },
   orderNo(u, b) { const o = get('orders', b.id); need(!['done', 'cancel'].includes(o.st), '이미 끝난 주문이에요'); need(!(o.method === 'credit' && o.st === 'ready'), '승인한 외상은 장부에서 정리한 뒤 물건을 건네 주세요'); o.st = 'cancel'; restock(o); put('orders', o); list('errands').filter(e => e.order === o.id && ['open', 'taken'].includes(e.st)).forEach(e => { e.st = 'cancel'; put('errands', e); }); },
@@ -165,6 +149,7 @@ const owner = {
   judge(u, b) { const p = get('posts', b.id); if (b.del) { if (b.ban) { const w = db.users.get(p.u); if (w && w.role === 'student') { w.ban = true; put('users', w); kick(w.id); } } del('posts', p.id); } else { p.ok = true; p.hid = false; put('posts', p); } },
   ban(u, b) { const w = get('users', b.id); need(w.role === 'student', '관리자는 정지할 수 없어요'); w.ban = !w.ban; put('users', w); if (w.ban) kick(w.id); },
   async reset(u, b) { const w = get('users', b.id); need(w.role === 'student', '학생만 초기화할 수 있어요'); const pw = crypto.randomBytes(5).toString('hex'); w.salt = uid(); w.hash = await scrypt(pw, w.salt); put('users', w); kick(w.id); return { pw }; },
+  promote(u, b) { const w = get('users', b.id); need(w.role === 'student' && !w.ban, '관리자로 지정할 수 없어요'); need(!list('orders').some(o => (o.u === w.id || o.to === w.id) && !['done', 'cancel'].includes(o.st)) && !list('errands').some(e => (e.u === w.id || e.helper === w.id) && !['done', 'cancel'].includes(e.st)) && !list('debts').some(d => (d.from === w.id || d.to === w.id) && d.st !== 'done'), '이 학생의 남은 주문, 부탁, 외상을 먼저 정리해 주세요'); w.role = 'owner'; put('users', w); },
   newJoin() { put('settings', { id: 'join', code: newCode() }); },
   wishDel(u, b) { get('wishes', b.id); del('wishes', b.id); }
 };
@@ -177,12 +162,13 @@ const common = {
 };
 const pending = new Set();
 const guest = {
+  state() { return { first: !list('users').some(x => x.role === 'owner') }; },
   async join(b, ip) {
-    limit('join' + ip, 400, 36e5); const own = same(String(b.code || '').trim(), OWNER_CODE); if (!own && !same(String(b.code || '').trim(), db.settings.get('join').code)) { limit('badcode' + ip, 60, 36e5); throw new Bad('가입 코드가 맞지 않아요'); }
+    limit('join' + ip, 400, 36e5); const first = !list('users').some(x => x.role === 'owner'), own = first || (!!OWNER_CODE && same(String(b.code || '').trim(), OWNER_CODE)); if (!own && !same(String(b.code || '').trim(), db.settings.get('join').code)) { limit('badcode' + ip, 60, 36e5); throw new Bad('가입 코드가 맞지 않아요'); }
     const no = str(b.no, 20, '학번을 적어 주세요'), name = str(b.name, 10, '이름을 적어 주세요'), pw = String(b.pw || '');
     need(/^[\w가-힣-]+$/.test(no), '학번을 확인해 주세요'); need(/^[가-힣a-zA-Z ]+$/.test(name), '이름을 확인해 주세요'); need(pw.length >= 8 && pw.length <= 100, '비밀번호는 8자 이상이어야 해요');
-    need(!pending.has(no) && !list('users').some(x => x.no === no), '이미 가입한 학번이에요', 409); pending.add(no);
-    try { const salt = uid(), hash = await scrypt(pw, salt); return login(put('users', { id: uid(), no, name, salt, hash, role: own ? 'owner' : 'student', at: Date.now() })); } finally { pending.delete(no); }
+    need(!pending.has(no) && !list('users').some(x => x.no === no), '이미 가입한 학번이에요', 409); need(!first || !pending.has('첫 관리자'), '지금 다른 사람이 가입하고 있어요'); pending.add(no); if (first) pending.add('첫 관리자');
+    try { const salt = uid(), hash = await scrypt(pw, salt); return login(put('users', { id: uid(), no, name, salt, hash, role: own ? 'owner' : 'student', at: Date.now() })); } finally { pending.delete(no); if (first) pending.delete('첫 관리자'); }
   },
   async login(b, ip) {
     const no = opt(b.no, 20); limit('login' + ip, 600, 6e5); limit('login:' + no, 8, 6e5);
@@ -190,29 +176,35 @@ const guest = {
   }
 };
 
-/* ---------- 웹 서버 ---------- */
-const TYPES = { html: 'text/html; charset=utf-8', js: 'text/javascript; charset=utf-8', css: 'text/css; charset=utf-8', woff2: 'font/woff2', png: 'image/png', json: 'application/manifest+json' };
-const STATIC = Object.fromEntries([['/', 'index.html'], ['/app.js', 'app.js'], ['/font.woff2', 'font.woff2'], ['/icon.png', 'icon.png'], ['/manifest.json', 'manifest.json']].map(([u, f]) => { const d = fs.readFileSync(path.join(__dirname, f)); return [u, { d, t: TYPES[f.split('.').pop()], e: `"${sha(d).slice(0, 16)}"` }]; }));
-const HEAD = { 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer', 'X-Frame-Options': 'DENY', 'Strict-Transport-Security': 'max-age=31536000', 'Content-Security-Policy': "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'" };
-const body = r => new Promise((ok, no) => { let n = 0; const a = []; r.on('data', c => { n += c.length; if (n > 6e5) { no(new Bad('보내는 내용이 너무 커요', 413)); r.pause(); } else a.push(c); }); r.on('end', () => { try { const j = JSON.parse(Buffer.concat(a).toString() || '{}'); ok(j && typeof j === 'object' ? j : {}); } catch { no(new Bad('잘못된 요청이에요')); } }); r.on('error', no); });
-const own = (o, k) => typeof k === 'string' && Object.hasOwn(o, k) ? o[k] : null;
-const app = http.createServer(async (q, r) => {
-  const send = (s, o) => { r.writeHead(s, { ...HEAD, 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', ...(s === 413 ? { Connection: 'close' } : {}) }); r.end(JSON.stringify(o)); };
+/* ---------- 요청 처리 ---------- */
+const HEAD = { 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer', 'Content-Security-Policy': "default-src 'none'" };
+const send = (s, o) => new Response(JSON.stringify(o), { status: s, headers: { ...HEAD, 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' } });
+const has = (o, k) => typeof k === 'string' && Object.hasOwn(o, k) ? o[k] : null;
+async function body(q) { need(Number(q.headers.get('content-length') || 0) <= 6e5, '보내는 내용이 너무 커요', 413); const t = await q.text(); need(t.length <= 6e5, '보내는 내용이 너무 커요', 413); try { const j = JSON.parse(t || '{}'); return j && typeof j === 'object' ? j : {}; } catch { throw new Bad('잘못된 요청이에요'); } }
+async function handle(q) {
   try {
-    const url = new URL(q.url, 'http://x'), f = own(STATIC, url.pathname);
-    if (f && q.method === 'GET') { const h = { ...HEAD, 'Content-Type': f.t, ETag: f.e, 'Cache-Control': url.pathname === '/font.woff2' ? 'public, max-age=2592000' : 'no-cache' }; if (q.headers['if-none-match'] === f.e) { r.writeHead(304, h); return r.end(); } r.writeHead(200, h); return r.end(f.d); }
-    if (url.pathname === '/health') return send(200, { ok: true });
-    if (url.pathname.startsWith('/photo/')) { const p = db.photos.get(url.pathname.slice(7)); if (!p) return send(404, { error: '사진이 없어요' }); const m = /^data:([^;]+);base64,(.+)$/.exec(p.d); r.writeHead(200, { ...HEAD, 'Content-Type': m[1], 'Cache-Control': 'public, max-age=31536000, immutable' }); return r.end(Buffer.from(m[2], 'base64')); }
-    if (q.method !== 'POST' || !['/api/do', '/api/sync', '/api/guest'].includes(url.pathname)) return send(404, { error: '없는 주소예요' });
-    const b = await body(q), ip = String(q.headers['x-forwarded-for'] || q.socket.remoteAddress).split(',')[0].trim();
-    if (url.pathname === '/api/guest') { const fn = need(own(guest, b.a), '없는 기능이에요', 404), x = await fn(b, ip); await flush(); return send(200, x); }
-    const sid = sha(String(q.headers.authorization || '').replace(/^Bearer /, '')), s = db.sessions.get(sid), u = s && Date.now() - s.at < 90 * 864e5 && db.users.get(s.u);
+    const url = new URL(q.url);
+    if (url.pathname.startsWith('/photo/')) { const x = [...disk.sql.exec("select d from kv where c='photos' and id=?", url.pathname.slice(7))][0]; if (!x) return send(404, { error: '사진이 없어요' }); const m = /^data:([^;]+);base64,(.+)$/.exec(JSON.parse(x.d).d); return new Response(Buffer.from(m[2], 'base64'), { headers: { ...HEAD, 'Content-Type': m[1], 'Cache-Control': 'public, max-age=31536000, immutable' } }); }
+    if (q.method !== 'POST') return send(404, { error: '없는 주소예요' });
+    sweep();
+    const b = await body(q), ip = q.headers.get('cf-connecting-ip') || '-';
+    if (url.pathname === '/api/guest') { const fn = need(has(guest, b.a), '없는 기능이에요', 404), x = await fn(b, ip); flush(); return send(200, x); }
+    const sid = sha((q.headers.get('authorization') || '').replace(/^Bearer /, '')), s = db.sessions.get(sid), u = s && Date.now() - s.at < 90 * 864e5 && db.users.get(s.u);
     if (!u || u.ban) return send(401, { error: '다시 로그인해 주세요' });
     if (url.pathname === '/api/sync') return send(200, b.rev === rev ? { same: 1 } : view(u));
-    const fn = need(own(common, b.a) || own(u.role === 'owner' ? owner : student, b.a), '없는 기능이에요', 404);
-    const x = await fn(u, b, sid) || {}; await flush(); send(200, { ...x, view: db.sessions.has(sid) ? view(u) : null });
-  } catch (e) { if (dirty.size) await flush(); if (e instanceof Bad) send(e.s, { error: e.message }); else { console.error(e); if (!r.headersSent) send(500, { error: '서버에 문제가 생겼어요. 잠시 뒤에 다시 해 주세요' }); } }
-});
+    need(url.pathname === '/api/do', '없는 주소예요', 404);
+    const fn = need(has(common, b.a) || has(u.role === 'owner' ? owner : student, b.a), '없는 기능이에요', 404);
+    const x = await fn(u, b, sid) || {}; flush(); return send(200, { ...x, view: db.sessions.has(sid) ? view(u) : null });
+  } catch (e) { if (dirty.size) flush(); if (e instanceof Bad) return send(e.s, { error: e.message }); console.error(e); return send(500, { error: '서버에 문제가 생겼어요. 잠시 뒤에 다시 해 주세요' }); }
+}
 // 30분 동안 송금하지 않은 주문은 자동 취소하고 재고를 되돌림. 오래된 기록 정리.
-const sweep = () => { const t = Date.now(); list('orders').filter(o => o.st === 'pay' && t - o.at > 18e5).forEach(o => { o.st = 'cancel'; restock(o); put('orders', o); }); list('sessions').filter(s => t - s.at > 90 * 864e5).forEach(s => del('sessions', s.id)); for (const [k, a] of hits) if (t - a.at(-1) > 36e5) hits.delete(k); flush(); };
-load().then(() => { app.listen(PORT, () => console.log('매점콕 서버 시작', PORT)); setInterval(sweep, 6e4); }).catch(e => { console.error('시작 실패', e.message); process.exit(1); });
+let swept = 0;
+const sweep = () => { const t = Date.now(); if (t - swept < 6e4) return; swept = t; list('orders').filter(o => o.st === 'pay' && t - o.at > 18e5).forEach(o => { o.st = 'cancel'; restock(o); put('orders', o); }); list('sessions').filter(s => t - s.at > 90 * 864e5).forEach(s => del('sessions', s.id)); for (const [k, a] of hits) if (t - a.at(-1) > 36e5) hits.delete(k); flush(); };
+
+export class Store extends DurableObject {
+  constructor(ctx, env) { super(ctx, env); load(ctx, env); }
+  fetch(q) { return handle(q); }
+}
+export default {
+  fetch(q, env) { return env.STORE.get(env.STORE.idFromName('main'), { locationHint: 'apac' }).fetch(q); }
+};
