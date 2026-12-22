@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="ko"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>매점콕</title>
+<meta name="theme-color" content="#ffffff"><link rel="manifest" href="/manifest.json"><link rel="icon" href="/icon.png"><link rel="apple-touch-icon" href="/icon.png">
+<style>
+@font-face{font-family:"Pretendard";src:url(/font.woff2) format("woff2");font-weight:100 900;font-display:swap}
+:root{color-scheme:light;--ink:#16191d;--sub:#646b75;--line:#e4e6ea;--soft:#f3f4f6;--p:#1f4bd8;--ps:#e9eefc;--bad:#c62f1f;--ok:#14733f}
+[hidden]{display:none!important}*{box-sizing:border-box;min-width:0}html{height:100%;-webkit-text-size-adjust:100%}
+body{margin:0;min-height:100%;background:#fff;color:var(--ink);font:16px/1.5 "Apple SD Gothic Neo","Sandoll GothicNeo1","Pretendard",sans-serif;word-break:keep-all;overflow-wrap:anywhere;-webkit-tap-highlight-color:transparent}
+h1,h2,h3,p{margin:0}h1{font-size:22px;letter-spacing:-.02em}h2{font-size:19px;letter-spacing:-.02em}h3{font-size:16px}
+button,input,select,textarea{font:inherit;color:inherit}button{cursor:pointer;border:0;min-height:44px;border-radius:8px;padding:8px 14px;background:var(--soft);font-weight:600}
+button:disabled{opacity:.45}.go{background:var(--p);color:#fff}.line{background:#fff;border:1px solid var(--line)}.bad{color:var(--bad)}.ok{color:var(--ok)}.wide{width:100%}
+input,select,textarea{width:100%;min-height:46px;border:1px solid #c9cdd4;border-radius:8px;background:#fff;padding:10px 12px}input[type=checkbox]{width:22px;min-height:22px;accent-color:var(--p)}
+:focus-visible{outline:2px solid var(--p);outline-offset:2px}label{display:grid;gap:5px;font-size:14px;font-weight:600}label.ck{display:flex;align-items:center;gap:10px;min-height:44px;font-size:16px}
+.sub{color:var(--sub);font-size:14px;font-weight:400}.row{display:flex;gap:8px;align-items:center}.sp{justify-content:space-between}.wrap{flex-wrap:wrap}.g{display:grid;gap:12px}b{font-weight:700}.won{font-weight:700;font-variant-numeric:tabular-nums;white-space:nowrap}
+header{position:sticky;top:0;z-index:3;background:#fff;border-bottom:1px solid var(--line)}header>div{max-width:760px;margin:auto;padding:12px 16px;min-height:56px}
+main{max-width:760px;margin:auto;padding:18px 16px 170px;display:grid;gap:28px}section{display:grid;gap:10px;align-content:start}
+nav{position:fixed;inset:auto 0 0;z-index:4;background:#fff;border-top:1px solid var(--line);padding-bottom:env(safe-area-inset-bottom,0)}nav div{max-width:760px;margin:auto;display:grid;grid-auto-flow:column;grid-auto-columns:1fr}
+nav button{background:none;min-height:56px;padding:4px 2px;font-size:14px;color:var(--sub);position:relative;border-radius:0}nav [aria-current]{color:var(--p);box-shadow:inset 0 2px var(--p)}nav i{font-style:normal;background:var(--bad);color:#fff;border-radius:9px;font-size:12px;padding:0 6px;margin-left:4px}
+#bar{position:fixed;z-index:4;inset:auto 0 calc(66px + env(safe-area-inset-bottom,0px));max-width:760px;margin:auto;padding:0 16px}#bar button{min-height:52px;width:100%}
+.li{border-bottom:1px solid var(--line);padding:12px 0;display:grid;gap:8px}.pr{display:grid;grid-template-columns:64px 1fr auto;gap:12px;align-items:center;border-bottom:1px solid var(--line);padding:10px 0}
+.ph{width:64px;height:64px;border-radius:8px;background:var(--soft);object-fit:cover;display:grid;place-items:center;color:var(--sub);font-weight:700;font-size:20px}
+.tag{font-size:13px;font-weight:600;border-radius:5px;padding:2px 7px;background:var(--soft);white-space:nowrap}.tag.p{background:var(--ps);color:var(--p)}.tag.r{background:#fdecea;color:var(--bad)}.tag.k{background:#e5f4eb;color:var(--ok)}
+.chips{display:flex;gap:6px;overflow-x:auto;scrollbar-width:none}.chips button{flex:none;min-height:40px}.chips [aria-pressed=true]{background:var(--ink);color:#fff}
+.box{background:var(--soft);border-radius:10px;padding:14px;display:grid;gap:8px}.none{color:var(--sub);padding:22px 0}.code{font-size:44px;font-weight:700;letter-spacing:.1em;line-height:1.1}
+.opts{display:grid;gap:8px}.opts label{display:block;position:relative;font-size:16px}.opts input{position:absolute;opacity:0;inset:0;height:100%}.opts span{display:block;border:1px solid #c9cdd4;border-radius:8px;padding:11px 12px}.opts small{display:block;font-weight:400;color:var(--sub)}.opts input:checked+span{border-color:var(--p);background:var(--ps);box-shadow:inset 0 0 0 1px var(--p)}.opts input:focus-visible+span{outline:2px solid var(--p);outline-offset:2px}.two{grid-template-columns:1fr 1fr}
+dialog{border:0;padding:0;margin:auto auto 0;width:min(560px,100%);max-width:none;max-height:92dvh;border-radius:14px 14px 0 0;color:var(--ink)}dialog::backdrop{background:#0007}#box{padding:16px 16px 24px;display:grid;gap:14px}@media(min-width:700px){dialog{margin:auto;border-radius:14px}}
+#log{display:grid;gap:6px;max-height:50dvh;overflow-y:auto}.bb{max-width:80%;justify-self:start;background:var(--soft);border-radius:10px;padding:8px 12px;white-space:pre-wrap}.bb.me{justify-self:end;background:var(--p);color:#fff}
+#toast{position:fixed;z-index:9;left:50%;top:66px;transform:translateX(-50%);width:max-content;max-width:90vw;background:var(--ink);color:#fff;padding:11px 16px;border-radius:8px;border:0;margin:0;font-size:15px}#toast:empty{display:none}
+#off{background:#fdecea;color:var(--bad);text-align:center;font-size:14px;padding:6px}
+</style></head><body>
+<header><div class="row sp"><h1 id="ttl">매점콕</h1><span id="hd" class="row"></span></div><div id="off" hidden>서버에 연결하고 있어요. 처음 열 때는 1분쯤 걸릴 수 있어요.</div></header>
+<main id="m"><p class="none">불러오는 중이에요.</p></main><div id="bar"></div><nav id="nav" aria-label="메뉴"></nav>
+<dialog id="d" aria-label="상세"><div id="box"></div></dialog><div id="toast" popover="manual" role="status"></div>
+<script src="/app.js"></script></body></html>

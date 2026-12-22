@@ -1,0 +1,8 @@
+{
+  "name": "maejeomkok",
+  "version": "2.0.0",
+  "private": true,
+  "scripts": { "start": "node server.js" },
+  "engines": { "node": ">=20" },
+  "dependencies": { "pg": "^8.13.0" }
+}
