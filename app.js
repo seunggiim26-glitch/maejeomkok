@@ -92,6 +92,7 @@ function draw(navOnly) {
   const n = own ? { home: V.orders.filter(o => ['sent', 'credit'].includes(o.st)).length, debt: V.debts.filter(d => d.st === 'sent').length, talk: V.reports.length } : { home: V.orders.filter(o => o.st === 'pay').length + V.gifts.filter(g => g.st === 'ready').length, ask: V.errands.filter(e => (e.mine && ['taken', 'pay'].includes(e.st)) || (e.help && e.st === 'sent')).length, talk: V.reqs.filter(r => r.inc).length, debt: V.debts.filter(d => (d.st === 'ask' && d.by !== V.me.id) || (d.st === 'sent' && d.to.id === V.me.id)).length };
   $('nav').innerHTML = `<div>${Object.entries(T).map(([k, [t]]) => `<button data-a="tab" data-v="${k}" ${tab === k ? 'aria-current="page"' : ''}>${t}${n[k] ? `<i>${n[k]}</i>` : ''}</button>`).join('')}</div>`;
   $('ttl').textContent = tab === 'home' && !own ? '매점콕' : T[tab][0]; $('hd').innerHTML = `<span class="sub">${esc(V.me.name)}${own ? ' (관리자)' : ''}</span>`;
+  $('tr').hidden = !V.trial;
   if (navOnly) return;
   const sc = [...$('m').querySelectorAll('.chips')].map(c => c.scrollLeft); $('m').innerHTML = T[tab][1](); $('m').querySelectorAll('.chips').forEach((c, i) => c.scrollLeft = sc[i] || 0);
   const k = Object.values(cart).reduce((a, b) => a + b, 0); $('bar').innerHTML = k && tab === 'home' ? `<button class="go row sp" data-a="open" data-v="cart"><span>${k}개 담음</span><span>${won(ct())} 주문하기</span></button>` : '';

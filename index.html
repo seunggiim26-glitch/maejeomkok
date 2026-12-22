@@ -28,9 +28,9 @@ nav button{background:none;min-height:56px;padding:4px 2px;font-size:14px;color:
 dialog{border:0;padding:0;margin:auto auto 0;width:min(560px,100%);max-width:none;max-height:92dvh;border-radius:14px 14px 0 0;color:var(--ink)}dialog::backdrop{background:#0007}#box{padding:16px 16px 24px;display:grid;gap:14px}@media(min-width:700px){dialog{margin:auto;border-radius:14px}}
 #log{display:grid;gap:6px;max-height:50dvh;overflow-y:auto}.bb{max-width:80%;justify-self:start;background:var(--soft);border-radius:10px;padding:8px 12px;white-space:pre-wrap}.bb.me{justify-self:end;background:var(--p);color:#fff}
 #toast{position:fixed;z-index:9;left:50%;top:66px;transform:translateX(-50%);width:max-content;max-width:90vw;background:var(--ink);color:#fff;padding:11px 16px;border-radius:8px;border:0;margin:0;font-size:15px}#toast:empty{display:none}
-#off{background:#fdecea;color:var(--bad);text-align:center;font-size:14px;padding:6px}
+#off,#tr{background:#fdecea;color:var(--bad);text-align:center;font-size:14px;padding:6px}
 </style></head><body>
-<header><div class="row sp"><h1 id="ttl">매점콕</h1><span id="hd" class="row"></span></div><div id="off" hidden>서버에 연결하고 있어요. 처음 열 때는 1분쯤 걸릴 수 있어요.</div></header>
+<header><div class="row sp"><h1 id="ttl">매점콕</h1><span id="hd" class="row"></span></div><div id="tr" hidden>시험 중이에요. 기록이 사라질 수 있으니 실제로 송금하지 마세요.</div><div id="off" hidden>서버에 연결하고 있어요. 처음 열 때는 1분쯤 걸릴 수 있어요.</div></header>
 <main id="m"><p class="none">불러오는 중이에요.</p></main><div id="bar"></div><nav id="nav" aria-label="메뉴"></nav>
 <dialog id="d" aria-label="상세"><div id="box"></div></dialog><div id="toast" popover="manual" role="status"></div>
 <script src="/app.js"></script></body></html>

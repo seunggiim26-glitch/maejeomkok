@@ -3,7 +3,9 @@
 const http = require('http'), fs = require('fs'), path = require('path'), crypto = require('crypto');
 const { DATABASE_URL, JOIN_CODE, OWNER_CODE, PORT = 3000 } = process.env;
 if (!OWNER_CODE || JOIN_CODE === OWNER_CODE) { console.error('OWNER_CODE를 JOIN_CODE와 다르게 설정해야 합니다.'); process.exit(1); }
-if (!DATABASE_URL && process.env.RENDER) { console.error('DATABASE_URL이 없습니다. 이대로 켜면 재시작할 때 기록이 사라지므로 멈춥니다.'); process.exit(1); }
+// Render에서 DB 없이 켜면 시험 모드: 서버가 쉬거나 재시작할 때 기록이 사라진다. 화면에 안내를 띄운다.
+const TRIAL = !DATABASE_URL && !!process.env.RENDER;
+if (TRIAL) console.warn('시험 모드: DATABASE_URL이 없어 재시작하면 기록이 사라집니다.');
 
 /* ---------- 저장소: 메모리에 두고 바뀔 때마다 DB에 기록 ---------- */
 const COL = ['users', 'sessions', 'products', 'photos', 'orders', 'errands', 'debts', 'posts', 'chats', 'reqs', 'wishes', 'settings'];
@@ -73,7 +75,7 @@ function view(u) {
   const O = o => ({ id: o.id, items: o.items, total: o.total, slot: o.slot, method: o.method, st: o.st, at: o.at, msg: o.msg });
   const D = d => ({ id: d.id, amt: d.amt, due: d.due, note: d.note, st: d.st, at: d.at, by: d.by, from: who(d.from), to: d.to === 'store' ? { id: 'store', name: '매점' } : who(d.to), acc: d.from === u.id && ['on', 'sent'].includes(d.st) ? account(d.to === 'store' ? S : db.users.get(d.to)) : null });
   const Po = p => ({ id: p.id, alias: p.alias, cat: p.cat, t: p.t, at: p.at, mine: p.u === u.id, likes: p.likes.length, liked: p.likes.includes(u.id), cm: p.cm.map(c => ({ t: c.t, at: c.at, mine: c.u === u.id, op: c.u === p.u })) });
-  const v = { rev, me: { id: u.id, name: u.name, no: u.no, role: u.role, acc: account(u), credit: creditUsed(u.id) }, store: { ...S },
+  const v = { rev, trial: TRIAL, me: { id: u.id, name: u.name, no: u.no, role: u.role, acc: account(u), credit: creditUsed(u.id) }, store: { ...S },
     products: list('products').sort((a, b) => b.at - a.at), wishes: list('wishes').map(w => ({ id: w.id, t: w.t, n: w.v.length, on: w.v.includes(u.id), mine: w.u === u.id })).sort((a, b) => b.n - a.n) };
   if (own) {
     v.join = db.settings.get('join').code;
